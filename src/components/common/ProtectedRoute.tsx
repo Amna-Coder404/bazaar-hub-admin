@@ -1,67 +1,56 @@
-
 import { useAuth } from "@clerk/react";
 import { Navigate } from "react-router-dom";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 
 import Loading from "./Loading";
 import AccessDenied from "./AccessDenied";
-import { getAdminProfile, ApiError } from "../../services/api";
+import { ApiError } from "../../services/api";
+import { getAdminProfile } from "../../services/authService";
+import { useApi } from "../../hooks/useApi";
 
-type Status =
-    | "checking"
-    | "allowed"
-    | "signed-out"
-    | "denied"
-    | "error";
+type Status = "checking" | "allowed" | "signed-out" | "denied" | "error";
 
 interface ProtectedRouteProps {
-    children: React.ReactNode;
+    children: ReactNode;
 }
 
-export default function ProtectedRoute({
-    children,
-}: ProtectedRouteProps) {
-    const { isLoaded, isSignedIn, getToken } = useAuth();
+export default function ProtectedRoute({ children }: ProtectedRouteProps) {
+    const { isLoaded, isSignedIn } = useAuth();
+    const api = useApi();
 
     const [status, setStatus] = useState<Status>("checking");
+    const [errorText, setErrorText] = useState("");
+    const [attempt, setAttempt] = useState(0);
+
+    const retry = useCallback(() => {
+        setStatus("checking");
+        setAttempt((value) => value + 1);
+    }, []);
 
     useEffect(() => {
+        if (!isLoaded || !isSignedIn) return;
+
         let cancelled = false;
 
         async function verifyAdmin() {
-            if (!isLoaded) return;
-
-            if (!isSignedIn) {
-                setStatus("signed-out");
-                return;
-            }
-
-            setStatus("checking");
-
             try {
-                const token = await getToken();
+                await getAdminProfile(api);
 
-                if (!token) {
-                    setStatus("signed-out");
-                    return;
-                }
-
-                await getAdminProfile(token);
-
-                if (!cancelled) {
-                    setStatus("allowed");
-                }
+                if (!cancelled) setStatus("allowed");
             } catch (error) {
                 if (cancelled) return;
 
                 if (error instanceof ApiError && error.status === 401) {
                     setStatus("signed-out");
-                } else if (
-                    error instanceof ApiError &&
-                    error.status === 403
-                ) {
+                } else if (error instanceof ApiError && error.status === 403) {
+                    setErrorText(error.message);
                     setStatus("denied");
                 } else {
+                    setErrorText(
+                        error instanceof Error
+                            ? error.message
+                            : "Unable to verify your access."
+                    );
                     setStatus("error");
                 }
             }
@@ -72,9 +61,9 @@ export default function ProtectedRoute({
         return () => {
             cancelled = true;
         };
-    }, [isLoaded, isSignedIn, getToken]);
+    }, [isLoaded, isSignedIn, api, attempt]);
 
-    if (!isLoaded || status === "checking") {
+    if (!isLoaded || (isSignedIn && status === "checking")) {
         return <Loading message="Verifying administrator access..." />;
     }
 
@@ -83,14 +72,18 @@ export default function ProtectedRoute({
     }
 
     if (status === "denied") {
-        return <AccessDenied />;
+        return <AccessDenied message={errorText || undefined} />;
     }
 
     if (status === "error") {
         return (
-            <AccessDenied />
+            <AccessDenied
+                title="Something went wrong"
+                message={errorText}
+                onRetry={retry}
+            />
         );
     }
 
-    return status === "allowed" ? children : <Loading />;
+    return <>{children}</>;
 }

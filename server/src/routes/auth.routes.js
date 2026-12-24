@@ -1,15 +1,15 @@
-
 import { Router } from "express";
 
 import { authenticate } from "../middleware/authenticate.js";
-import { authorizeAdmin } from "../middleware/authorize.js";
+import { authorize } from "../middleware/authorize.js";
 
 const router = Router();
 
-router.get("/me", authenticate, authorizeAdmin, (req, res) => {
-    return res.status(200).json({
+// Used by the admin site to confirm the signed-in user is an administrator.
+router.get("/me", authenticate, authorize("admin"), (req, res) => {
+    res.json({
         success: true,
-        user: req.adminUser,
+        data: req.user,
     });
 });
 

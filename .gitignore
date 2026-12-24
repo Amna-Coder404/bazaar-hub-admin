@@ -38,3 +38,5 @@ server/node_modules/
 
 # Build files
 dist/
+.vercel
+.env*

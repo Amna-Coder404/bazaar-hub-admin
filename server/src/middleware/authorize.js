@@ -1,40 +1,21 @@
-
-import { sql } from "../config/database.js";
-
-export async function authorizeAdmin(req, res, next) {
-    try {
-        const users = await sql`
-            SELECT id, clerk_user_id, full_name, email, role
-            FROM users
-            WHERE clerk_user_id = ${req.authUserId}
-            LIMIT 1
-        `;
-
-        const user = users[0];
-
-        if (!user) {
-            return res.status(403).json({
+// Allows the request only when the authenticated user has one of the roles.
+// Usage: router.use(authenticate, authorize("admin"))
+export function authorize(...roles) {
+    return function authorizeRole(req, res, next) {
+        if (!req.user) {
+            return res.status(401).json({
                 success: false,
-                message: "Your account is not registered in Bazaar Hub.",
+                message: "Authentication required.",
             });
         }
 
-        if (user.role !== "admin") {
+        if (!roles.includes(req.user.role)) {
             return res.status(403).json({
                 success: false,
                 message: "Administrator permissions required.",
             });
         }
 
-        req.adminUser = user;
-
         next();
-    } catch (error) {
-        console.error("Admin authorization error:", error);
-
-        return res.status(500).json({
-            success: false,
-            message: "Unable to verify administrator permissions.",
-        });
-    }
+    };
 }

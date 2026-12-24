@@ -1,98 +1,147 @@
-
 import { useState, type FormEvent } from "react";
-import { useSignIn, useAuth } from "@clerk/react";
+import { useAuth, useSignIn } from "@clerk/react";
 import { Navigate, useNavigate } from "react-router-dom";
 
 import {
+    Alert,
+    Button,
     Center,
     Container,
     Paper,
+    PasswordInput,
     Stack,
     Text,
-    Title,
     TextInput,
-    PasswordInput,
-    Select,
-    Button,
-    Alert,
+    Title,
 } from "@mantine/core";
+
+import Loading from "../../components/common/Loading";
+
+type Step = "credentials" | "verify";
+type VerifyMethod = "email_code" | "totp" | "phone_code";
+
+const METHOD_TEXT: Record<VerifyMethod, string> = {
+    email_code: "Enter the verification code we sent to your email.",
+    phone_code: "Enter the verification code we sent to your phone.",
+    totp: "Enter the code from your authenticator app.",
+};
 
 export default function LoginPage() {
     const { isLoaded, isSignedIn } = useAuth();
-
     const { signIn, errors, fetchStatus } = useSignIn();
-
     const navigate = useNavigate();
+
+    const [step, setStep] = useState<Step>("credentials");
+    const [method, setMethod] = useState<VerifyMethod>("email_code");
 
     const [email, setEmail] = useState("");
     const [password, setPassword] = useState("");
-    const [role, setRole] = useState<string | null>("admin");
+    const [code, setCode] = useState("");
 
     const [error, setError] = useState("");
 
     const loading = fetchStatus === "fetching";
 
     if (!isLoaded) {
-        return <Center mih="100vh">Loading...</Center>;
+        return <Loading message="Loading..." />;
     }
 
     if (isSignedIn) {
         return <Navigate to="/" replace />;
     }
 
-    const handleLogin = async (e: FormEvent<HTMLFormElement>) => {
-        e.preventDefault();
+    async function finishSignIn() {
+        const { error: finalizeError } = await signIn.finalize({
+            navigate: ({ session, decorateUrl }) => {
+                if (session?.currentTask) {
+                    setError(
+                        "Your account needs an additional setup step before you can sign in."
+                    );
+                    return;
+                }
 
-        if (!email.trim() || !password || !role) {
-            setError("Please fill in all fields.");
+                const url = decorateUrl("/");
+
+                if (url.startsWith("http")) {
+                    window.location.href = url;
+                } else {
+                    navigate(url, { replace: true });
+                }
+            },
+        });
+
+        if (finalizeError) {
+            setError(finalizeError.message || "Unable to complete sign in.");
+        }
+    }
+
+    async function startVerification() {
+        const factors = signIn.supportedSecondFactors ?? [];
+        const has = (strategy: string) =>
+            factors.some((factor) => factor.strategy === strategy);
+
+        if (has("email_code")) {
+            const { error: sendError } = await signIn.mfa.sendEmailCode();
+
+            if (sendError) {
+                setError(sendError.message || "Unable to send the verification code.");
+                return;
+            }
+
+            setMethod("email_code");
+        } else if (has("phone_code")) {
+            const { error: sendError } = await signIn.mfa.sendPhoneCode();
+
+            if (sendError) {
+                setError(sendError.message || "Unable to send the verification code.");
+                return;
+            }
+
+            setMethod("phone_code");
+        } else if (has("totp")) {
+            setMethod("totp");
+        } else {
+            setError(
+                "This account requires a verification method that is not supported here."
+            );
+            return;
+        }
+
+        setCode("");
+        setStep("verify");
+    }
+
+    async function handleCredentials(event: FormEvent<HTMLFormElement>) {
+        event.preventDefault();
+
+        if (!email.trim() || !password) {
+            setError("Please enter your email and password.");
             return;
         }
 
         try {
             setError("");
 
-            // 1. Authenticate with Clerk
             const { error: signInError } = await signIn.password({
                 emailAddress: email.trim(),
                 password,
             });
 
             if (signInError) {
-                setError(signInError.message || "Invalid credentials.");
+                setError(signInError.message || "Invalid email or password.");
                 return;
             }
 
-            // 2. Check authentication status
             if (signIn.status === "complete") {
-
-                // 3. Activate the authenticated session
-                await signIn.finalize({
-                    navigate: ({ session, decorateUrl }) => {
-                        if (session?.currentTask) {
-                            console.log("Session task:", session.currentTask);
-                            return;
-                        }
-
-                        const url = decorateUrl("/");
-
-                        if (url.startsWith("http")) {
-                            window.location.href = url;
-                        } else {
-                            navigate(url, { replace: true });
-                        }
-                    },
-                });
-
-            } else if (signIn.status === "needs_second_factor") {
-                setError("Additional verification is required.");
-
-            } else if (signIn.status === "needs_client_trust") {
-                setError("Email verification is required. Please complete device verification.");
-
+                await finishSignIn();
+            } else if (
+                signIn.status === "needs_second_factor" ||
+                signIn.status === "needs_client_trust"
+            ) {
+                await startVerification();
             } else {
-                setError("Authentication could not be completed.");
+                setError("Sign in could not be completed. Please try again.");
             }
-
         } catch (err) {
             console.error("Login error:", err);
 
@@ -102,12 +151,59 @@ export default function LoginPage() {
                     : "Something went wrong. Please try again."
             );
         }
-    };
+    }
+
+    async function handleVerify(event: FormEvent<HTMLFormElement>) {
+        event.preventDefault();
+
+        if (!code.trim()) {
+            setError("Please enter the verification code.");
+            return;
+        }
+
+        try {
+            setError("");
+
+            const trimmed = code.trim();
+
+            const result =
+                method === "email_code"
+                    ? await signIn.mfa.verifyEmailCode({ code: trimmed })
+                    : method === "phone_code"
+                      ? await signIn.mfa.verifyPhoneCode({ code: trimmed })
+                      : await signIn.mfa.verifyTOTP({ code: trimmed });
+
+            if (result.error) {
+                setError(result.error.message || "Invalid verification code.");
+                return;
+            }
+
+            if (signIn.status === "complete") {
+                await finishSignIn();
+            } else {
+                setError("Verification could not be completed. Please try again.");
+            }
+        } catch (err) {
+            console.error("Verification error:", err);
+
+            setError(
+                err instanceof Error
+                    ? err.message
+                    : "Something went wrong. Please try again."
+            );
+        }
+    }
+
+    async function backToCredentials() {
+        setError("");
+        setCode("");
+        setStep("credentials");
+        await signIn.reset();
+    }
 
     return (
         <Center mih="100vh" bg="#f8f9fa" p="md">
             <Container size={420} w="100%">
-
                 <Stack align="center" mb="xl" gap={5}>
                     <Title order={2} c="dark">
                         Bazaar Hub
@@ -119,90 +215,104 @@ export default function LoginPage() {
                 </Stack>
 
                 <Paper shadow="sm" radius="lg" p="xl" withBorder>
+                    {step === "credentials" ? (
+                        <form onSubmit={handleCredentials}>
+                            <Stack gap="md">
+                                <Title order={3}>Welcome back</Title>
 
-                    <form onSubmit={handleLogin}>
-                        <Stack gap="md">
+                                <Text size="sm" c="dimmed">
+                                    Sign in to manage your store.
+                                </Text>
 
-                            <Title order={3}>
-                                Welcome Back
-                            </Title>
+                                {error && (
+                                    <Alert color="red" radius="md" role="alert">
+                                        {error}
+                                    </Alert>
+                                )}
 
-                            <Text size="sm" c="dimmed">
-                                Sign in to manage your store.
-                            </Text>
+                                <TextInput
+                                    label="Email address"
+                                    placeholder="Enter your email"
+                                    type="email"
+                                    autoComplete="username"
+                                    value={email}
+                                    onChange={(e) => setEmail(e.currentTarget.value)}
+                                    error={errors.fields.identifier?.message}
+                                    required
+                                />
 
-                            {error && (
-                                <Alert color="red" radius="md">
-                                    {error}
-                                </Alert>
-                            )}
+                                <PasswordInput
+                                    label="Password"
+                                    placeholder="Enter your password"
+                                    autoComplete="current-password"
+                                    value={password}
+                                    onChange={(e) => setPassword(e.currentTarget.value)}
+                                    error={errors.fields.password?.message}
+                                    required
+                                />
 
-                            {errors.fields.identifier && (
-                                <Alert color="red">
-                                    {errors.fields.identifier.message}
-                                </Alert>
-                            )}
+                                <Button
+                                    fullWidth
+                                    mt="sm"
+                                    color="dark"
+                                    type="submit"
+                                    loading={loading}
+                                >
+                                    Sign in
+                                </Button>
+                            </Stack>
+                        </form>
+                    ) : (
+                        <form onSubmit={handleVerify}>
+                            <Stack gap="md">
+                                <Title order={3}>Verify it&apos;s you</Title>
 
-                            {errors.fields.password && (
-                                <Alert color="red">
-                                    {errors.fields.password.message}
-                                </Alert>
-                            )}
+                                <Text size="sm" c="dimmed">
+                                    {METHOD_TEXT[method]}
+                                </Text>
 
-                            <TextInput
-                                label="Email Address"
-                                placeholder="Enter your email"
-                                type="email"
-                                autoComplete="username"
-                                value={email}
-                                onChange={(e) =>
-                                    setEmail(e.currentTarget.value)
-                                }
-                                required
-                            />
+                                {error && (
+                                    <Alert color="red" radius="md" role="alert">
+                                        {error}
+                                    </Alert>
+                                )}
 
-                            <PasswordInput
-                                label="Password"
-                                placeholder="Enter your password"
-                                autoComplete="current-password"
-                                value={password}
-                                onChange={(e) =>
-                                    setPassword(e.currentTarget.value)
-                                }
-                                required
-                            />
+                                <TextInput
+                                    label="Verification code"
+                                    inputMode="numeric"
+                                    autoComplete="one-time-code"
+                                    value={code}
+                                    onChange={(e) => setCode(e.currentTarget.value)}
+                                    required
+                                    data-autofocus
+                                />
 
-                            <Select
-                                label="Role"
-                                placeholder="Select your role"
-                                data={[
-                                    { value: "admin", label: "Admin" },
-                                    { value: "customer", label: "Customer" },
-                                ]}
-                                value={role}
-                                onChange={setRole}
-                                required
-                            />
+                                <Button
+                                    fullWidth
+                                    color="dark"
+                                    type="submit"
+                                    loading={loading}
+                                >
+                                    Verify and sign in
+                                </Button>
 
-                            <Button
-                                fullWidth
-                                mt="sm"
-                                type="submit"
-                                loading={loading}
-                                disabled={loading}
-                            >
-                                Sign In
-                            </Button>
-
-                        </Stack>
-                    </form>
-
+                                <Button
+                                    fullWidth
+                                    variant="subtle"
+                                    color="gray"
+                                    onClick={backToCredentials}
+                                    disabled={loading}
+                                >
+                                    Back
+                                </Button>
+                            </Stack>
+                        </form>
+                    )}
                 </Paper>
 
                 <Text ta="center" size="xs" c="dimmed" mt="md">
                     Authorized store administrators only.
                 </Text>
-
             </Container>
         </Center>
     );
