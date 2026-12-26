@@ -5,6 +5,7 @@ import {
     IconLayoutDashboard,
     IconShoppingCart,
     IconStack2,
+    IconTruckDelivery,
     IconUsers,
 } from "@tabler/icons-react";
 import { Link, useLocation } from "react-router-dom";
@@ -16,6 +17,7 @@ const links = [
     { label: "Categories", to: "/categories", icon: IconCategory },
     { label: "Inventory", to: "/inventory", icon: IconStack2 },
     { label: "Customers", to: "/customers", icon: IconUsers },
+    { label: "Delivery", to: "/delivery", icon: IconTruckDelivery },
 ];
 
 interface SidebarProps {

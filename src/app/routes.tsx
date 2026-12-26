@@ -12,6 +12,7 @@ const ProductsPage = lazy(() => import("../features/products/ProductsPage"));
 const CategoriesPage = lazy(() => import("../features/categories/CategoriesPage"));
 const InventoryPage = lazy(() => import("../features/inventory/InventoryPage"));
 const CustomersPage = lazy(() => import("../features/customers/CustomersPage"));
+const DeliveryPage = lazy(() => import("../features/settings/DeliveryPage"));
 
 function AppRoutes() {
     return (
@@ -33,6 +34,7 @@ function AppRoutes() {
                         <Route path="categories" element={<CategoriesPage />} />
                         <Route path="inventory" element={<InventoryPage />} />
                         <Route path="customers" element={<CustomersPage />} />
+                        <Route path="delivery" element={<DeliveryPage />} />
                     </Route>
 
                     <Route path="*" element={<Navigate to="/" replace />} />

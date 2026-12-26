@@ -105,11 +105,20 @@ function OrderDetails({ orderId }: { orderId: string }) {
                         data={ORDER_STATUS_OPTIONS.map(({ value, label }) => ({ value, label }))}
                         value={data.status}
                         allowDeselect={false}
-                        disabled={statusMutation.isPending}
+                        disabled={statusMutation.isPending || data.payment_status === "refunded"}
                         onChange={(value) => {
-                            if (value && value !== data.status) {
-                                statusMutation.mutate(value as OrderStatus);
-                            }
+                            if (!value || value === data.status) return;
+
+                            const refunds =
+                                value === "cancelled" &&
+                                data.payment_method === "online" &&
+                                data.payment_status !== "refunded";
+
+                            if (refunds && !window.confirm(
+                                `Cancel this order and refund ${formatMoney(data.total)} to the customer?`
+                            )) return;
+
+                            statusMutation.mutate(value as OrderStatus);
                         }}
                     />
                 </Grid.Col>
@@ -117,10 +126,15 @@ function OrderDetails({ orderId }: { orderId: string }) {
                 <Grid.Col span={6}>
                     <Select
                         label="Payment status"
-                        data={PAYMENT_STATUS_OPTIONS.map(({ value, label }) => ({ value, label }))}
+                        data={PAYMENT_STATUS_OPTIONS.map(({ value, label }) => ({
+                            value,
+                            label,
+                            disabled: value === "refunded",
+                        }))}
                         value={data.payment_status}
                         allowDeselect={false}
-                        disabled={paymentMutation.isPending}
+                        disabled={paymentMutation.isPending || data.payment_method === "online"}
+                        description={data.payment_method === "online" ? "Set automatically by Stripe" : undefined}
                         onChange={(value) => {
                             if (value && value !== data.payment_status) {
                                 paymentMutation.mutate(value as PaymentStatus);
@@ -327,6 +341,9 @@ export default function OrdersPage() {
                                                 <Text size="xs" c="dimmed">
                                                     {order.shipping_phone}
                                                 </Text>
+                                                <Text size="xs" c="dimmed">
+                                                    {order.customer_email}
+                                                </Text>
                                             </Table.Td>
                                             <Table.Td>{order.shipping_city}</Table.Td>
                                             <Table.Td>
@@ -338,6 +355,9 @@ export default function OrdersPage() {
                                                     value={order.payment_status}
                                                     options={PAYMENT_STATUS_OPTIONS}
                                                 />
+                                                <Text size="xs" c="dimmed" mt={4}>
+                                                    {order.payment_method === "cod" ? "Cash on delivery" : "Online (Stripe)"}
+                                                </Text>
                                             </Table.Td>
                                             <Table.Td>
                                                 <StatusBadge

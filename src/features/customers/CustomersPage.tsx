@@ -37,7 +37,7 @@ export default function CustomersPage() {
             <PageHeader title="Customers" description="People who have registered in your store." />
 
             <TextInput
-                placeholder="Search by name or email"
+                placeholder="Search by name, email or phone"
                 leftSection={<IconSearch size={16} />}
                 value={search}
                 maw={360}
@@ -59,11 +59,13 @@ export default function CustomersPage() {
                     <Loading fullPage={false} message="Loading customers..." />
                 ) : customers.data && customers.data.data.length > 0 ? (
                     <>
-                        <Table.ScrollContainer minWidth={640}>
+                        <Table.ScrollContainer minWidth={900}>
                             <Table verticalSpacing="sm" highlightOnHover>
                                 <Table.Thead>
                                     <Table.Tr>
                                         <Table.Th>Customer</Table.Th>
+                                        <Table.Th>Phone</Table.Th>
+                                        <Table.Th>Address</Table.Th>
                                         <Table.Th>Orders</Table.Th>
                                         <Table.Th>Total spent</Table.Th>
                                         <Table.Th>Last order</Table.Th>
@@ -80,6 +82,13 @@ export default function CustomersPage() {
                                                 </Text>
                                                 <Text size="xs" c="dimmed">
                                                     {customer.email}
+                                                </Text>
+                                            </Table.Td>
+                                            <Table.Td>{customer.phone || "-"}</Table.Td>
+                                            <Table.Td maw={260}>
+                                                <Text size="sm">{customer.address || "-"}</Text>
+                                                <Text size="xs" c="dimmed">
+                                                    {customer.city}
                                                 </Text>
                                             </Table.Td>
                                             <Table.Td>{customer.order_count}</Table.Td>

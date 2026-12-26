@@ -1,4 +1,7 @@
+import Stripe from "stripe";
+
 import { sql, LOW_STOCK_THRESHOLD } from "../config/database.js";
+import { HttpError } from "../utils/http.js";
 
 export const ORDER_STATUSES = [
     "pending",
@@ -183,18 +186,86 @@ export async function getOrderById(id) {
     return order || null;
 }
 
+// Sends the customer's money back through Stripe. Throws if Stripe refuses.
+async function refundPayment(intentId) {
+    if (!process.env.STRIPE_SECRET_KEY) {
+        throw new HttpError(500, "Refund not possible: STRIPE_SECRET_KEY is missing on the server.");
+    }
+
+    const stripe = new Stripe(process.env.STRIPE_SECRET_KEY);
+
+    try {
+        // the same key every time, so an order can never be refunded twice
+        const refund = await stripe.refunds.create(
+            { payment_intent: intentId },
+            { idempotencyKey: `refund-${intentId}` }
+        );
+
+        if (refund.status === "failed") throw new Error("Stripe marked the refund as failed.");
+    } catch (error) {
+        if (error.code === "charge_already_refunded") return;
+
+        console.error("Refund failed:", error);
+        throw new HttpError(502, `Refund failed, order not cancelled: ${error.message}`);
+    }
+}
+
 export async function updateOrderStatus(id, status) {
+    const [current] = await sql`
+        SELECT payment_method, payment_status, stripe_payment_intent_id
+        FROM orders
+        WHERE id = ${id}
+    `;
+
+    if (!current) return null;
+
+    if (current.payment_status === "refunded" && status !== "cancelled") {
+        throw new HttpError(409, "This order was refunded and cannot be reopened.");
+    }
+
+    let paymentStatus = current.payment_status;
+
+    // every online payment is refunded on cancel, there is no way to skip it
+    if (
+        status === "cancelled" &&
+        current.payment_method === "online" &&
+        current.payment_status !== "refunded"
+    ) {
+        if (!current.stripe_payment_intent_id) {
+            throw new HttpError(409, "No Stripe payment is linked to this order, so it cannot be refunded.");
+        }
+
+        await refundPayment(current.stripe_payment_intent_id);
+        paymentStatus = "refunded";
+    }
+
     const [order] = await sql`
         UPDATE orders
-        SET status = ${status}, updated_at = NOW()
+        SET status = ${status}, payment_status = ${paymentStatus}, updated_at = NOW()
         WHERE id = ${id}
-        RETURNING id, order_number, status, updated_at
+        RETURNING id, order_number, status, payment_status, updated_at
     `;
 
     return order || null;
 }
 
 export async function updatePaymentStatus(id, paymentStatus) {
+    const [current] = await sql`
+        SELECT payment_method
+        FROM orders
+        WHERE id = ${id}
+    `;
+
+    if (!current) return null;
+
+    if (current.payment_method === "online") {
+        throw new HttpError(409, "Online payment status is set by Stripe and cannot be changed by hand.");
+    }
+
+    if (paymentStatus === "refunded") {
+        throw new HttpError(409, "Only online payments can be refunded.");
+    }
+
     const [order] = await sql`
         UPDATE orders
         SET payment_status = ${paymentStatus}, updated_at = NOW()

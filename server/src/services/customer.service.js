@@ -5,10 +5,12 @@ export async function listCustomers({ search = null, limit = 20, offset = 0 } = 
         sql`
             SELECT
                 u.id, u.full_name, u.email, u.created_at,
+                cp.phone, cp.address, cp.city,
                 COALESCE(o.order_count, 0)::int AS order_count,
                 COALESCE(o.total_spent, 0) AS total_spent,
                 o.last_order_at
             FROM users u
+            LEFT JOIN customer_profiles cp ON cp.user_id = u.id
             LEFT JOIN (
                 SELECT
                     customer_id,
@@ -24,6 +26,7 @@ export async function listCustomers({ search = null, limit = 20, offset = 0 } = 
                     ${search}::text IS NULL
                     OR u.email ILIKE ${search}::text
                     OR u.full_name ILIKE ${search}::text
+                    OR cp.phone ILIKE ${search}::text
                 )
             ORDER BY u.created_at DESC
             LIMIT ${limit}
@@ -32,12 +35,14 @@ export async function listCustomers({ search = null, limit = 20, offset = 0 } = 
         sql`
             SELECT COUNT(*)::int AS total
             FROM users u
+            LEFT JOIN customer_profiles cp ON cp.user_id = u.id
             WHERE
                 u.role = 'customer'
                 AND (
                     ${search}::text IS NULL
                     OR u.email ILIKE ${search}::text
                     OR u.full_name ILIKE ${search}::text
+                    OR cp.phone ILIKE ${search}::text
                 )
         `,
     ]);
